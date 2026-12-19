@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/google/go-github/v53/github"
@@ -63,16 +64,53 @@ func ytdlpGetLatestReleaseURL(ctx context.Context) (url string, err error) {
 		return "", fmt.Errorf("downloading latest yt-dlp: no release assets")
 	}
 
-	for _, asset := range assets {
-		if asset.Name == "yt-dlp" {
-			url = asset.URL
-			break
-		}
+	isMusl := false
+	if matches, _ := filepath.Glob("/lib/ld-musl-*.so*"); len(matches) > 0 {
+		isMusl = true
 	}
+	url = ytdlpPickAssetURL(assets, ytdlpAssetName(runtime.GOOS, runtime.GOARCH, isMusl))
 	if url == "" {
 		return "", fmt.Errorf("downloading latest yt-dlp: no release asset url")
 	}
 	return url, nil
+}
+
+// ytdlpAssetName returns the name of the standalone yt-dlp release binary for
+// the platform. Standalone binaries bundle their own Python, so they work
+// even when the system Python is older than what yt-dlp supports. The plain
+// "yt-dlp" zipapp, which needs the system Python, is used when there is none.
+func ytdlpAssetName(goos, goarch string, isMusl bool) string {
+	switch goos {
+	case "linux":
+		prefix := "yt-dlp_linux"
+		if isMusl {
+			prefix = "yt-dlp_musllinux"
+		}
+		switch goarch {
+		case "amd64":
+			return prefix
+		case "arm64":
+			return prefix + "_aarch64"
+		}
+	case "darwin":
+		return "yt-dlp_macos"
+	}
+	return "yt-dlp"
+}
+
+// ytdlpPickAssetURL returns the URL of the asset called name, or of the
+// "yt-dlp" zipapp if there is no such asset.
+func ytdlpPickAssetURL(assets []ytdlpGithubReleaseAsset, name string) string {
+	fallback := ""
+	for _, asset := range assets {
+		switch asset.Name {
+		case name:
+			return asset.URL
+		case "yt-dlp":
+			fallback = asset.URL
+		}
+	}
+	return fallback
 }
 
 func ytdlpDownloadLatest(ctx context.Context) (path string, err error) {
